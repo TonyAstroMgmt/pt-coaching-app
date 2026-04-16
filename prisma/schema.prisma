@@ -1,0 +1,455 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ── NextAuth tables ──
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ── Application tables ──
+
+enum Role {
+  COACH
+  CLIENT
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  role          Role      @default(CLIENT)
+  accounts      Account[]
+  sessions      Session[]
+  createdAt     DateTime  @default(now())
+}
+
+// ── Clients ──
+
+enum InviteStatus {
+  PENDING
+  SENT
+  ACCEPTED
+  EXPIRED
+}
+
+model Client {
+  id           String       @id @default(cuid())
+  firstName    String
+  lastName     String
+  email        String       @unique
+  phone        String?
+  dateOfBirth  DateTime?
+  gender       String?
+  notes        String?      @db.Text
+  goals        String?      @db.Text
+  inviteStatus InviteStatus @default(PENDING)
+  invitedAt    DateTime?
+  joinedAt     DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  weightLogs      ClientWeightLog[]
+  mealPlans       ClientMealPlan[]
+  macroPlans      ClientMacroPlan[]
+  workoutLogs     ClientWorkoutLog[]
+  dailyLogs       ClientDailyLog[]
+  audits          WeeklyAudit[]
+  checkIns        CheckInSubmission[]
+  clientPrograms   ClientProgram[]
+  foodEntries      FoodEntry[]
+  sessions         CoachSession[]
+  clientType       String       @default("online")
+  sessionsPerMonth Int?
+  billingDay       Int?         // Day of month when sessions refresh (1-28)
+  carryoverSessions Int         @default(0) // Unused sessions carried from previous month
+  color            String       @default("blue")
+  checkInDay       String?      // "monday", "tuesday", etc. — day of week for check-ins
+  checkInTemplateId String?     // which check-in template is assigned
+  lastCheckInAt    DateTime?    // when they last submitted a check-in
+}
+
+model ClientWeightLog {
+  id       String   @id @default(cuid())
+  clientId String
+  weight   Float
+  date     DateTime
+  client   Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, date])
+}
+
+model ClientMealPlan {
+  id            String         @id @default(cuid())
+  clientId      String
+  savedPlanId   String?
+  planData      String         @db.Text
+  createdAt     DateTime       @default(now())
+  client        Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  savedPlan     SavedMealPlan? @relation(fields: [savedPlanId], references: [id])
+}
+
+model SavedMealPlan {
+  id        String            @id @default(cuid())
+  name      String
+  calories  Int
+  protein   Int
+  carbs     Int
+  fat       Int
+  planData  String            @db.Text
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  assignments ClientMealPlan[]
+}
+
+model ClientMacroPlan {
+  id        String   @id @default(cuid())
+  clientId  String
+  name      String   @default("Macro Plan")
+  calories  Int
+  protein   Int
+  carbs     Int
+  fat       Int
+  notes     String?  @db.Text
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+}
+
+model ClientWorkoutLog {
+  id           String              @id @default(cuid())
+  clientId     String
+  date         DateTime
+  name         String
+  programDayId String?
+  notes        String?             @db.Text
+  client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  programDay   ProgramDay?         @relation(fields: [programDayId], references: [id])
+  exercises    WorkoutExerciseLog[]
+
+  @@index([clientId, date])
+}
+
+model WorkoutExerciseLog {
+  id            String             @id @default(cuid())
+  workoutLogId  String
+  exerciseName  String
+  exerciseId    String?
+  order         Int
+  workoutLog    ClientWorkoutLog   @relation(fields: [workoutLogId], references: [id], onDelete: Cascade)
+  exercise      Exercise?          @relation(fields: [exerciseId], references: [id])
+  sets          WorkoutSetLog[]
+
+  @@index([workoutLogId, order])
+}
+
+model WorkoutSetLog {
+  id            String             @id @default(cuid())
+  exerciseLogId String
+  setNumber     Int
+  weight        Float?
+  reps          Int?
+  completed     Boolean            @default(true)
+  exerciseLog   WorkoutExerciseLog @relation(fields: [exerciseLogId], references: [id], onDelete: Cascade)
+}
+
+model ClientDailyLog {
+  id       String   @id @default(cuid())
+  clientId String
+  date     DateTime
+  steps    Int?
+  waterMl  Int?
+  client   Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, date])
+  @@index([clientId, date])
+}
+
+model ClientProgram {
+  id         String   @id @default(cuid())
+  clientId   String
+  programId  String
+  assignedAt DateTime @default(now())
+  client     Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  program    Program  @relation(fields: [programId], references: [id])
+}
+
+// ── Calendar Events ──
+
+model CalendarEvent {
+  id        String   @id @default(cuid())
+  title     String
+  date      DateTime
+  startTime String?
+  endTime   String?
+  allDay    Boolean  @default(false)
+  color     String   @default("blue")    // blue, green, red, yellow, purple
+  notes     String?  @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([date])
+}
+
+// ── Coach Sessions ──
+
+model CoachSession {
+  id        String   @id @default(cuid())
+  clientId  String
+  date      DateTime
+  startTime String
+  endTime   String
+  notes     String?  @db.Text
+  status    String   @default("booked")
+  color     String   @default("blue")
+  createdAt DateTime @default(now())
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([date])
+  @@index([clientId])
+}
+
+// ── Food Tracking ──
+
+model FoodEntry {
+  id          String   @id @default(cuid())
+  clientId    String
+  name        String
+  brand       String?
+  imageUrl    String?
+  calories    Float
+  protein     Float
+  carbs       Float
+  fat         Float
+  servingSize String?
+  quantity    Float    @default(1)
+  mealType    String
+  source      String
+  barcode     String?
+  date        DateTime
+  completed   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, date])
+}
+
+// ── Notifications ──
+
+model Notification {
+  id        String   @id @default(cuid())
+  type      String             // "session_reminder", "check_in_due", "sessions_low", "general"
+  title     String
+  message   String
+  linkUrl   String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([read])
+  @@index([createdAt])
+}
+
+model SavedFood {
+  id          String   @id @default(cuid())
+  name        String
+  brand       String?
+  calories    Float
+  protein     Float
+  carbs       Float
+  fat         Float
+  servingSize String?
+  barcode     String?  @unique
+  imageUrl    String?
+  createdAt   DateTime @default(now())
+
+  @@index([name])
+}
+
+model WeeklyAudit {
+  id             String   @id @default(cuid())
+  clientId       String
+  scheduleInput  String   @db.Text
+  recommendation String   @db.Text
+  createdAt      DateTime @default(now())
+  client         Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+}
+
+// ── Meals ──
+
+model Meal {
+  id          String           @id @default(cuid())
+  name        String
+  description String?          @db.Text
+  imageUrl    String?
+  calories    Int
+  protein     Float
+  carbs       Float
+  fat         Float
+  category    String           @default("dinner")
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  ingredients MealIngredient[]
+}
+
+model Ingredient {
+  id    String           @id @default(cuid())
+  name  String           @unique
+  meals MealIngredient[]
+}
+
+model MealIngredient {
+  id           String     @id @default(cuid())
+  mealId       String
+  ingredientId String
+  quantity     String
+  meal         Meal       @relation(fields: [mealId], references: [id], onDelete: Cascade)
+  ingredient   Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+
+  @@unique([mealId, ingredientId])
+}
+
+// ── Exercise Library ──
+
+model Exercise {
+  id               String            @id @default(cuid())
+  name             String
+  description      String?           @db.Text
+  videoUrl         String?
+  videoFile        String?
+  tags             String[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  programExercises ProgramExercise[]
+  workoutLogs      WorkoutExerciseLog[]
+}
+
+// ── Programs (flat: Program → Days → Exercises) ──
+
+model Program {
+  id             String          @id @default(cuid())
+  name           String
+  description    String?         @db.Text
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  days           ProgramDay[]
+  clientPrograms ClientProgram[]
+}
+
+model ProgramDay {
+  id          String              @id @default(cuid())
+  programId   String
+  dayNumber   Int
+  name        String
+  program     Program              @relation(fields: [programId], references: [id], onDelete: Cascade)
+  exercises   ProgramExercise[]
+  workoutLogs ClientWorkoutLog[]
+
+  @@unique([programId, dayNumber])
+}
+
+model ProgramExercise {
+  id           String     @id @default(cuid())
+  dayId        String
+  order        Int
+  exerciseName String
+  exerciseId   String?
+  sets         Int
+  reps         String
+  restSeconds  Int?
+  notes        String?    @db.Text
+  day          ProgramDay @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  exercise     Exercise?  @relation(fields: [exerciseId], references: [id])
+
+  @@index([dayId, order])
+}
+
+// ── Check-In Forms ──
+
+enum FieldType {
+  TEXT
+  NUMBER
+  SCALE
+  IMAGE
+  TEXTAREA
+}
+
+model CheckInTemplate {
+  id          String              @id @default(cuid())
+  name        String
+  description String?             @db.Text
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  fields      CheckInField[]
+  submissions CheckInSubmission[]
+}
+
+model CheckInField {
+  id         String            @id @default(cuid())
+  templateId String
+  label      String
+  fieldType  FieldType
+  order      Int
+  required   Boolean           @default(false)
+  template   CheckInTemplate   @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  responses  CheckInResponse[]
+
+  @@index([templateId, order])
+}
+
+model CheckInSubmission {
+  id          String            @id @default(cuid())
+  templateId  String
+  clientId    String?
+  submittedAt DateTime          @default(now())
+  template    CheckInTemplate   @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  client      Client?           @relation(fields: [clientId], references: [id])
+  responses   CheckInResponse[]
+}
+
+model CheckInResponse {
+  id           String            @id @default(cuid())
+  submissionId String
+  fieldId      String
+  value        String?           @db.Text
+  imageUrl     String?
+  submission   CheckInSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  field        CheckInField      @relation(fields: [fieldId], references: [id])
+
+  @@unique([submissionId, fieldId])
+}
